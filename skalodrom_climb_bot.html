@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Скалодром — skalodrom_climb_bot</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+    body {
+      background-color: #1e293b;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      width: 100vw;
+    }
+    #ui-top {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: linear-gradient(to bottom, rgba(15, 23, 42, 0.9), rgba(15, 23, 42, 0));
+      z-index: 10;
+      pointer-events: none;
+    }
+    .stat-box {
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 12px;
+      padding: 6px 12px;
+      font-weight: 700;
+      font-size: 15px;
+      backdrop-filter: blur(4px);
+    }
+    #stamina-container {
+      width: 120px;
+      height: 14px;
+      background: #334155;
+      border-radius: 7px;
+      overflow: hidden;
+      border: 1px solid #475569;
+      margin-top: 4px;
+    }
+    #stamina-bar {
+      width: 100%;
+      height: 100%;
+      background: #22c55e;
+      transition: width 0.1s linear, background-color 0.2s;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #controls {
+      position: absolute;
+      bottom: 24px;
+      left: 0;
+      width: 100%;
+      padding: 0 20px;
+      display: flex;
+      justify-content: center;
+      z-index: 10;
+      pointer-events: none;
+    }
+    #chalk-btn {
+      pointer-events: auto;
+      background: #f8fafc;
+      color: #0f172a;
+      border: none;
+      border-radius: 50px;
+      padding: 14px 28px;
+      font-size: 16px;
+      font-weight: 800;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      transition: transform 0.1s, opacity 0.2s;
+    }
+    #chalk-btn:active {
+      transform: scale(0.94);
+    }
+    #chalk-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.88);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 24px;
+      z-index: 20;
+      backdrop-filter: blur(6px);
+    }
+    #overlay h1 {
+      font-size: 28px;
+      margin-bottom: 10px;
+      color: #38bdf8;
+    }
+    #overlay p {
+      font-size: 15px;
+      color: #cbd5e1;
+      margin-bottom: 24px;
+      max-width: 320px;
+      line-height: 1.4;
+    }
+    #start-btn {
+      background: #38bdf8;
+      color: #0f172a;
+      border: none;
+      border-radius: 14px;
+      padding: 16px 36px;
+      font-size: 18px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 4px 15px rgba(56, 189, 248, 0.4);
+    }
+    #start-btn:active {
+      transform: scale(0.96);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="ui-top">
+    <div class="stat-box">
+      Высота: <span id="score">0.0</span> м
+    </div>
+    <div class="stat-box">
+      <div style="font-size: 12px; color: #cbd5e1;">Сила хвата</div>
+      <div id="stamina-container">
+        <div id="stamina-bar"></div>
+      </div>
+    </div>
+  </div>
+
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="controls">
+    <button id="chalk-btn">
+      <span>🤍</span> Магнезия (<span id="chalk-count">3</span>)
+    </button>
+  </div>
+
+  <div id="overlay">
+    <h1 id="overlay-title">Скалодром</h1>
+    <p id="overlay-desc">Нажимай на зацепки выше скалолаза, чтобы лезть вверх. Следи за силой хвата и используй магнезию!</p>
+    <button id="start-btn">Начать подъем</button>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+    }
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const staminaBar = document.getElementById('stamina-bar');
+    const chalkBtn = document.getElementById('chalk-btn');
+    const chalkCountEl = document.getElementById('chalk-count');
+    const overlay = document.getElementById('overlay');
+    const overlayTitle = document.getElementById('overlay-title');
+    const overlayDesc = document.getElementById('overlay-desc');
+    const startBtn = document.getElementById('start-btn');
+
+    let width, height;
+    function resize() {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const HOLD_COLORS = ['#ef4444', '#3b82f6', '#eab308', '#a855f7', '#ec4899', '#10b981'];
+
+    let gameState = 'menu';
+    let holds = [];
+    let particles = [];
+    let climber = { x: 0, y: 0, targetX: 0, targetY: 0, radius: 18 };
+    let cameraY = 0;
+    let maxHeight = 0;
+    let stamina = 100;
+    let chalkUses = 3;
+    let lastTime = 0;
+
+    function haptic(type) {
+      if (tg?.HapticFeedback) {
+        if (type === 'light') tg.HapticFeedback.impactOccurred('light');
+        if (type === 'medium') tg.HapticFeedback.impactOccurred('medium');
+        if (type === 'error') tg.HapticFeedback.notificationOccurred('error');
+      }
+    }
+
+    function createHold(y, isStart = false) {
+      const margin = 50;
+      const x = isStart ? width / 2 : margin + Math.random() * (width - margin * 2);
+      const color = HOLD_COLORS[Math.floor(Math.random() * HOLD_COLORS.length)];
+      const hasChalkBonus = !isStart && Math.random() < 0.14;
+      return {
+        x,
+        y,
+        radius: isStart ? 24 : 18 + Math.random() * 6,
+        color,
+        hasChalkBonus,
+        visited: isStart
+      };
+    }
+
+    function spawnChalkParticles(x, y) {
+      for (let i = 0; i < 18; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 1 + Math.random() * 4;
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          alpha: 1,
+          size: 3 + Math.random() * 5
+        });
+      }
+    }
+
+    function initGame() {
+      holds = [];
+      particles = [];
+      cameraY = 0;
+      maxHeight = 0;
+      stamina = 100;
+      chalkUses = 3;
+      updateUI();
+
+      const startY = height - 160;
+      const startHold = createHold(startY, true);
+      holds.push(startHold);
+
+      climber.x = startHold.x;
+      climber.y = startHold.y;
+      climber.targetX = startHold.x;
+      climber.targetY = startHold.y;
+
+      let currentY = startY;
+      for (let i = 0; i < 25; i++) {
+        currentY -= 85 + Math.random() * 45;
+        holds.push(createHold(currentY));
+      }
+
+      gameState = 'playing';
+      overlay.style.display = 'none';
+      lastTime = performance.now();
+      requestAnimationFrame(loop);
+    }
+
+    function updateUI() {
+      scoreEl.textContent = (maxHeight / 40).toFixed(1);
+      staminaBar.style.width = Math.max(0, stamina) + '%';
+      if (stamina > 50) staminaBar.style.backgroundColor = '#22c55e';
+      else if (stamina > 25) staminaBar.style.backgroundColor = '#eab308';
+      else staminaBar.style.backgroundColor = '#ef4444';
+
+      chalkCountEl.textContent = chalkUses;
+      chalkBtn.disabled = chalkUses <= 0 || stamina >= 98 || gameState !== 'playing';
+    }
+
+    chalkBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (gameState !== 'playing' || chalkUses <= 0) return;
+      chalkUses--;
+      stamina = Math.min(100, stamina + 55);
+      spawnChalkParticles(climber.x, climber.y);
+      haptic('medium');
+      updateUI();
+    });
+
+    function handleTap(clientX, clientY) {
+      if (gameState !== 'playing') return;
+
+      const worldX = clientX;
+      const worldY = clientY + cameraY;
+
+      let closestHold = null;
+      let minDist = 65;
+
+      for (const h of holds) {
+        const dist = Math.hypot(h.x - worldX, h.y - worldY);
+        if (dist < minDist) {
+          minDist = dist;
+          closestHold = h;
+        }
+      }
+
+      if (closestHold) {
+        const reachDist = Math.hypot(closestHold.x - climber.targetX, closestHold.y - climber.targetY);
+        if (reachDist > 10 && reachDist <= 230) {
+          climber.targetX = closestHold.x;
+          climber.targetY = closestHold.y;
+          stamina -= 7;
+          haptic('light');
+
+          if (!closestHold.visited) {
+            closestHold.visited = true;
+            if (closestHold.hasChalkBonus) {
+              closestHold.hasChalkBonus = false;
+              chalkUses++;
+              spawnChalkParticles(closestHold.x, closestHold.y);
+            }
+          }
+
+          const currentHeight = (height - 160) - closestHold.y;
+          if (currentHeight > maxHeight) {
+            maxHeight = currentHeight;
+          }
+
+          const highestHold = holds[holds.length - 1];
+          if (highestHold.y > cameraY - height) {
+            const nextY = highestHold.y - (85 + Math.random() * 45);
+            holds.push(createHold(nextY));
+          }
+          updateUI();
+        }
+      }
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      handleTap(e.clientX, e.clientY);
+    });
+
+    startBtn.addEventListener('click', initGame);
+
+    function gameOver() {
+      gameState = 'gameover';
+      haptic('error');
+      const meters = (maxHeight / 40).toFixed(1);
+      overlayTitle.textContent = 'Срыв на мат!';
+      overlayDesc.textContent = `Вы забрались на высоту ${meters} м. Сила хвата закончилась — в следующий раз чаще используйте магнезию!`;
+      startBtn.textContent = 'Лезть снова';
+      overlay.style.display = 'flex';
+      updateUI();
+    }
+
+    function drawWall() {
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, 0, width, height);
+
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2;
+      const panelSize = 140;
+      const offsetY = -(cameraY % panelSize);
+
+      for (let y = offsetY; y < height; y += panelSize) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+      }
+      for (let x = panelSize; x < width; x += panelSize) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+      }
+
+      const matY = (height - 80) - cameraY;
+      if (matY < height) {
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(0, matY, width, 300);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(0, matY, width, 10);
+      }
+    }
+
+    function loop(now) {
+      if (gameState !== 'playing') return;
+
+      const dt = (now - lastTime) / 1000;
+      lastTime = now;
+
+      const drainRate = 5.5 + (maxHeight / 2500);
+      stamina -= drainRate * dt;
+
+      if (stamina <= 0) {
+        stamina = 0;
+        updateUI();
+        gameOver();
+        return;
+      }
+
+      climber.x += (climber.targetX - climber.x) * 12 * dt;
+      climber.y += (climber.targetY - climber.y) * 12 * dt;
+
+      const desiredCameraY = climber.y - height * 0.62;
+      if (desiredCameraY < cameraY) {
+        cameraY += (desiredCameraY - cameraY) * 6 * dt;
+      }
+
+      updateUI();
+      drawWall();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(climber.x, climber.y - cameraY, 230, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+
+      for (const h of holds) {
+        const screenY = h.y - cameraY;
+        if (screenY < -50 || screenY > height + 50) continue;
+
+        ctx.beginPath();
+        ctx.arc(h.x + 3, screenY + 4, h.radius, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(h.x, screenY, h.radius, 0, Math.PI * 2);
+        ctx.fillStyle = h.color;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(h.x, screenY, 3, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.fill();
+
+        if (h.hasChalkBonus) {
+          ctx.beginPath();
+          ctx.arc(h.x, screenY - h.radius - 8, 8, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      }
+
+      const cx = climber.x;
+      const cy = climber.y - cameraY;
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, climber.radius, 0, Math.PI * 2);
+      ctx.fillStyle = '#f97316';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx + 12, cy + 8, 6, 0, Math.PI * 2);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fill();
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.alpha -= 1.8 * dt;
+        if (p.alpha <= 0) {
+          particles.splice(i, 1);
+          continue;
+        }
+        ctx.fillStyle = `rgba(255, 255, 255, ${p.alpha})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - cameraY, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>
